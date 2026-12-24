@@ -1,0 +1,540 @@
+---
+title: "Household Water Insecurity & Child Oxidative Stress"
+author: "Anna Samsonov"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r load libraries}
+library(readxl)
+library(dplyr)
+library(lubridate)
+library(hms)
+library(ggplot2)
+library(patchwork)
+library(jtools)
+library(cowplot)
+library(tidyr)
+library(olsrr)
+library(lmerTest)
+library(performance)
+library(sensemakr)
+library(effectsize)
+```
+
+```{r load data}
+#Deidentified manuscript dataset available upon request (see README file).
+#INPUT FILE INFORMATION:
+#[file_name] <- read_excel("data file.xlsx", sheet = "sheet")
+data <- #[file_name]
+names(data)
+View(data)
+```
+
+```{r biomarkers}
+#8-osi
+data$ohdg_cr <- data$`8ohdg_cr`
+shapiro.test(data$ohdg_cr)
+plot(data$ohdg_cr)
+data$logohdg <- log(data$ohdg_cr)
+shapiro.test(data$logohdg)
+plot(data$logohdg)
+
+#Total Antioxidant Capacity
+shapiro.test(data$tac_cr)
+plot(data$tac_cr)
+data$logtac <- log(data$tac_cr)
+shapiro.test(data$logtac)
+plot(data$logtac)
+
+#Oxidative Stress Index
+shapiro.test(data$osi)
+plot(data$osi)
+data$logosi <- log(data$osi)
+shapiro.test(data$logosi)
+plot(data$logosi)
+```
+
+```{r descriptive statistics}
+#RELEVANT VARIABLES:
+#id variables: pid, year, household, community
+#covariates: BAZ_who, age, sex, race, income, smokeexposure, health_concerns_y, vitamins
+#variables of interest: watertest_mpn_continuous, watertest_mpn, watertest_ecoli, use_citywater, use_bottledwater, filterwater, tapwater_exposure, tapwater_avoidance, water_access, water_safety, watersource_exclusive
+#biomarkers: 8ohdg_cr, tac_cr, osi -> logohdg, logtac, logosi
+
+summary(data$age) #3-12, mean 7.861, sd 2.839
+sd(data$age)
+
+summary(data$bmi)
+sd(data$bmi, na.rm = TRUE)
+
+summary(data$BAZ_who) #-1.0674 - 6.9152, mean 1.4511, sd = 1.5978
+sd(data$BAZ_who, na.rm = TRUE)
+
+table(data$sex) #40 f, 32 m
+
+table(data$race) #60 African American, 3 Hispanic, 9 White
+
+table(data$income) #20 <10,000, 9 10k-19k, 11 20k-35k, 10 35k-50k, 5 50k-75k, 1 75k-99k, 6 100k
+#dichotomizing income:
+data$income_di <- recode(data$income, "<10,000" = "low", "10,000-19,999" = "low", "20,000-34,999" = "high", "35,000-49,999" = "high", "50,000-74,999" = "high", "75,000-99,999" = "high", "100,000+" = "high")
+data$income_di <- as.factor(data$income_di)
+data$income_di <- relevel(data$income_di, ref = "low")
+
+table(data$highestedu) #18 less than high school diploma, 4 high school, 7 associate's, 12 some college no degree, 6 bachelor's, 4 master's
+
+table(data$smokeexposure) #49 n, 16 y
+
+table(data$health_concerns_y) #15 y, 57 n
+
+table(data$vitamins) #39 no, 25 yes
+
+table(data$community) #12 belleville, 60 cahokia
+
+summary(data$watertest_mpn_continuous) #0-100, mean 29, sd 43.69; 11 out of 14 households had coliforms detected
+sd(data$watertest_mpn_continuous, na.rm = TRUE)
+
+table(data$watertest_ecoli) #just 1 household with e coli detected
+
+table(data$use_citywater) #26 no, 39 yes
+
+table(data$use_bottledwater) #9 no, 56 yes
+
+table(data$filterwater) #53 no, 12 yes
+
+table(data$tapwater_exposure) #26 bottled water only, 12 filtered/treated, 27 unfiltered/untreated
+
+table(data$tapwater_avoidance) #58 avoidant, 7 not avoidant
+
+table(data$water_access) #unable to access clean or safe drinking water - 25 never, 3 1-2x in last 12 months, 1 1-2 months, 10 some months but not every month, 12 almost every month
+#dichotomizing water access:
+data$water_access_di <- recode(data$water_access, "Never" = 1, "1-2 months" = 0, "1-2x in the last 12 months" = 0, "Almost every month" = 0, "Some months but not every month" = 0)
+table(data$water_access_di) #26 unable to access clean water, 25 always able to access clean water
+
+table(data$water_safety) #16 always feel safe, 13 never feel safe, 6 often feel safe, 16 sometimes feel safe
+#dichotomizing water safety:
+data$water_safety_di <- recode(data$water_safety, "Always feel safe" = "Safe", "Never feel safe" = "Unsafe", "Often feel safe" = "Unsafe", "Sometimes feel safe" = "Unsafe")
+table(data$water_safety_di) #16 always feel safe, 35 sometimes feel unsafe
+
+table(data$water_safety_di, data$watersource_exclusive) #20 consider tap water unsafe yet still consume
+
+
+table(data$watersource_exclusive) #26 bottled exclusive, 30 mix, 9 tap exclusive
+data$watersource_exclusive <- as.factor(data$watersource_exclusive)
+data$watersource_exclusive <- relevel(data$watersource_exclusive, ref = "bottled")
+
+summary(data$ohdg_cr) #57.86-871.66, mean = 226.05, sd = 165.7166
+sd(data$ohdg_cr)
+#determining outlier cutoffs:
+165.7166*3
+226.05+497.1498
+summary(data$tac_cr) #11632-1898752, mean = 164399, sd = 241212.4
+sd(data$tac_cr, na.rm = TRUE)
+241212.4*3
+164399+723637.2
+summary(data$osi) #.0002434 - .0090920, mean .0018575, sd = .001182585
+sd(data$osi, na.rm = TRUE)
+3*.001182585
+.0018575 + .003547755
+
+
+summary(data$logohdg) #4.058-6.770, mean 5.221, sd = 0.6123113
+sd(data$logohdg)
+
+summary(data$logtac) #9.362-14.457, mean 11.642, sd = 0.7939394
+sd(data$logtac, na.rm = TRUE)
+
+summary(data$logosi) #-8.321 - -4.700, mean -6.416, sd 0.4948709
+sd(data$logosi, na.rm = TRUE)
+
+#qualitative data
+table(data$watersafety_organoleptic) #21/51 reported yes - 41%
+table(data$watersafety_environment) #10/51 reported yes - 20%
+table(data$watersafety_distrust) #3 reported yes - 5%
+table(data$watersafety_uncertainty) #2 reported yes - 4%
+
+#sample time
+data$timeonly <- as_hms(ymd_hms(data$baseline_sample_time))
+datatime <- data %>%
+  filter(!is.na(timeonly))
+  
+avg_seconds <- mean(datatime$timeonly)
+sd_seconds <- sd(datatime$timeonly)
+time_range <- range(datatime$timeonly)
+cat("Average Time:     ", as.character(as_hms(avg_seconds)), "\n")
+cat("Std. Deviation:   ", as.character(as_hms(sd_seconds)), " (or", round(sd_seconds/3600, 2), "hours)\n")
+2.72*60
+cat("Time Range:       ", as.character(as_hms(time_range[1])), "to", as.character(as_hms(time_range[2])), "\n")
+
+#contingency tables
+
+data <- data %>%
+  mutate(tapwater_option = case_when(
+    use_citywater == 1 & filterwater == 1 ~ "filtered",
+    use_citywater == 1 & filterwater == 0 ~ "unfiltered",
+    use_citywater == 0 ~ "no tap water"
+  ))
+
+table(data$use_citywater, data$use_bottledwater)
+table(data$tapwater_option, data$use_bottledwater)
+table(data$water_access_di, data$water_safety_di)
+table(data$tapwater_option, data$tapwater_exposure)
+```
+
+```{r 8-OHdG simple linear regression}
+summ(lm(logohdg ~ year, data = data), digits = 4) 
+summ(lm(logohdg ~ community, data = data), digits = 4)
+summ(lm(logohdg ~ BAZ_who, data = data), digits = 4) 
+summ(lm(logohdg ~ age, data = data), digits = 4) 
+summ(lm(logohdg ~ sex, data = data), digits = 4)
+summ(lm(logohdg ~ race, data = data), digits = 4) 
+summ(lm(logohdg ~ income, data = data), digits = 4) 
+summ(lm(logohdg ~ income_di, data = data), digits = 4)
+summ(lm(logohdg ~ smokeexposure, data = data), digits = 4) 
+summ(lm(logohdg ~ health_concerns_y, data = data), digits = 4)
+summ(lm(logohdg ~ vitamins, data = data), digits = 4) 
+summ(lm(logohdg ~ watertest_mpn_continuous, data = data), digits = 4) 
+summ(lm(logohdg ~ watertest_mpn_di, data = data), digits = 4) 
+summ(lm(logohdg ~ use_citywater, data = data), digits = 4) 
+summ(lm(logohdg ~ use_bottledwater, data = data), digits = 4) 
+summ(lm(logohdg ~ filterwater, data = data), digits = 4) 
+summ(lm(logohdg ~ tapwater_exposure, data = data), digits = 4) 
+summ(lm(logohdg ~ tapwater_avoidance, data = data), digits = 4) 
+summ(lm(logohdg ~ water_access, data = data), digits = 4) 
+summ(lm(logohdg ~ water_access_di, data = data), digits = 4)
+summ(lm(logohdg ~ water_safety, data = data), digits = 4) 
+summ(lm(logohdg ~ water_safety_di, data = data), digits = 4) 
+summ(lm(logohdg ~ watersource_exclusive, data = data), digits = 4)
+```
+
+```{r 8-OHdG multiple linear regression (no random effects)}
+#base model:
+summ(lm(logohdg ~ age + income_di + BAZ_who, data = data), digits = 4)
+
+summ(lm(logohdg ~ age + income_di + BAZ_who + sex, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + race, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + community, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + smokeexposure, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + health_concerns_y, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + vitamins, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + watertest_mpn_continuous, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + use_citywater, data = data), digits = 4, vif = TRUE)
+summ(lm(logohdg ~ age + income_di + BAZ_who + use_bottledwater, data = data), digits = 4, vif = TRUE)
+summ(lm(logohdg ~ age + income_di + BAZ_who + filterwater, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + tapwater_exposure, data = data), digits = 4, vif = TRUE)
+
+#to switch reference level:
+#data$tapwater_exposure <- as.factor(data$tapwater_exposure)
+#data$tapwater_exposure <- relevel(data$tapwater_exposure, ref = "unfiltered/untreated")
+
+summ(lm(logohdg ~ age + income_di + BAZ_who + watersource_exclusive, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + water_access, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + water_access_di, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + water_safety, data = data), digits = 4)
+summ(lm(logohdg ~ age + income_di + BAZ_who + water_safety_di, data = data), digits = 4)
+```
+
+```{r 8-OHdG mixed effects models}
+#base model:
+m <- lmer(logohdg ~ age + income_di + BAZ_who + (1|household), data = data)
+
+#print model output:
+summary(m, ddf = "Kenward-Roger")
+
+m <- lmer(logohdg ~ age + income_di + BAZ_who + sex + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + race + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + smokeexposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + health_concerns_y + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + vitamins + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watertest_mpn_continuous + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watertest_mpn_di + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + filterwater + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + tapwater_exposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_citywater + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_bottledwater + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watersource_exclusive + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_access + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_access_di + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_safety + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_safety_di + (1|household), data = data)
+```
+
+```{r 8-OHdG mixed effects models diagnostics}
+summary(m, ddf = "Kenward-Roger")
+r2(m)
+
+f2_results <- cohens_f_squared(m, alternative = "two.sided")
+print(f2_results, digits = 4)
+
+check_model(m, check = "vif") #multicollinearity
+check_model(m, check = "qq") #normality residuals
+check_model(m, check = "linearity") #linearity
+check_model(m, check = "outliers") #outliers
+check_model(m, check = "reqq") #normality random effects
+check_model(m, check = "homogeneity") #homoscedasticity
+
+icc(m)
+```
+
+```{r 8-OHdG sensitivity}
+#models to check:
+#1) logohdg ~ age + income_di + BAZ_who + use_citywater
+#2) logohdg ~ age + income_di + BAZ_who + use_bottledwater
+#3) logohdg ~ age + income_di + BAZ_who + tapwater_exposure
+#4) logohdg ~ age + income_di + BAZ_who + watersource_exclusive
+#5) logohdg ~ age + income_di + BAZ_who + water_safety_di
+#6) logohdg ~ age + income_di + BAZ_who + water_access_di
+
+#checking variables: community, sex, health_concerns_y, smokeexposure, vitamins
+
+#1. logohdg ~ age + income_di + BAZ_who + use_citywater
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_citywater + community + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_citywater + sex + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_citywater + health_concerns_y (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_citywater + smokeexposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_citywater + vitamins + (1|household), data = data)
+summary(m, ddf = "Kenward-Roger")
+
+#2. logohdg ~ age + income_di + BAZ_who + use_bottledwater
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_bottledwater + community + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_bottledwater + sex + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_bottledwater + health_concerns_y (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_bottledwater + smokeexposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + use_bottledwater + vitamins + (1|household), data = data)
+summary(m, ddf = "Kenward-Roger")
+
+#3. logohdg ~ age + income_di + BAZ_who + tapwater_exposure
+m <- lmer(logohdg ~ age + income_di + BAZ_who + tapwater_exposure + community + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + tapwater_exposure + sex + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + tapwater_exposure + health_concerns_y (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + tapwater_exposure + smokeexposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + tapwater_exposure + vitamins + (1|household), data = data)
+summary(m, ddf = "Kenward-Roger")
+
+#4. logohdg ~ age + income_di + BAZ_who + watersource_exclusive
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watersource_exclusive + community + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watersource_exclusive + sex + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watersource_exclusive + health_concerns_y (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watersource_exclusive + smokeexposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + watersource_exclusive + vitamins + (1|household), data = data)
+summary(m, ddf = "Kenward-Roger")
+
+#5. logohdg ~ age + income_di + BAZ_who + water_safety_di
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_safety_di + community + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_safety_di + sex + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_safety_di + health_concerns_y (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_safety_di + smokeexposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_safety_di + vitamins + (1|household), data = data)
+summary(m, ddf = "Kenward-Roger")
+
+#6. logohdg ~ age + income_di + BAZ_who + water_access_di
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_access_di + community + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_access_di + sex + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_access_di + health_concerns_y (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_access_di + smokeexposure + (1|household), data = data)
+m <- lmer(logohdg ~ age + income_di + BAZ_who + water_access_di + vitamins + (1|household), data = data)
+summary(m, ddf = "Kenward-Roger")
+
+```
+
+```{r OSI simple linear regression}
+summ(lm(logosi ~ year, data = data), digits = 4) 
+summ(lm(logosi ~ community, data = data), digits = 4)
+summ(lm(logosi ~ BAZ_who, data = data), digits = 4) 
+summ(lm(logosi ~ age, data = data), digits = 4) 
+summ(lm(logosi ~ sex, data = data), digits = 4)
+summ(lm(logosi ~ race, data = data), digits = 4) 
+summ(lm(logosi ~ income, data = data), digits = 4) 
+summ(lm(logosi ~ income_di, data = data), digits = 4)
+summ(lm(logosi ~ smokeexposure, data = data), digits = 4) 
+summ(lm(logosi ~ health_concerns_y, data = data), digits = 4)
+summ(lm(logosi ~ vitamins, data = data), digits = 4) 
+summ(lm(logosi ~ watertest_mpn_continuous, data = data), digits = 4) 
+summ(lm(logosi ~ watertest_mpn_di, data = data), digits = 4) 
+summ(lm(logosi ~ use_citywater, data = data), digits = 4) 
+summ(lm(logosi ~ use_bottledwater, data = data), digits = 4) 
+summ(lm(logosi ~ filterwater, data = data), digits = 4) 
+summ(lm(logosi ~ tapwater_exposure, data = data), digits = 4) 
+summ(lm(logosi ~ tapwater_avoidance, data = data), digits = 4) 
+summ(lm(logosi ~ water_access, data = data), digits = 4) 
+summ(lm(logosi ~ water_access_di, data = data), digits = 4)
+summ(lm(logosi ~ water_safety, data = data), digits = 4) 
+summ(lm(logosi ~ water_safety_di, data = data), digits = 4) 
+summ(lm(logosi ~ watersource_exclusive, data = data), digits = 4)
+```
+
+```{r OSI multiple linear regression (no random effects)}
+#base model:
+summ(lm(logosi ~ age + income_di + BAZ_who, data = data), digits = 4)
+
+summ(lm(logosi ~ age + income_di + BAZ_who + sex, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + race, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + community, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + smokeexposure, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + health_concerns_y, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + vitamins, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + watertest_mpn_continuous, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + use_citywater, data = data), digits = 4, vif = TRUE)
+summ(lm(logosi ~ age + income_di + BAZ_who + use_bottledwater, data = data), digits = 4, vif = TRUE)
+summ(lm(logosi ~ age + income_di + BAZ_who + filterwater, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + tapwater_exposure, data = data), digits = 4, vif = TRUE)
+
+#to switch reference level:
+#data$tapwater_exposure <- as.factor(data$tapwater_exposure)
+#data$tapwater_exposure <- relevel(data$tapwater_exposure, ref = "unfiltered/untreated")
+
+summ(lm(logosi ~ age + income_di + BAZ_who + watersource_exclusive, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + water_access, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + water_access_di, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + water_safety, data = data), digits = 4)
+summ(lm(logosi ~ age + income_di + BAZ_who + water_safety_di, data = data), digits = 4)
+
+```
+
+```{r OSI mixed effects models}
+#base model:
+m <- lmer(logosi ~ age + income_di + BAZ_who + (1|household), data = data)
+
+#print model output:
+summary(m, ddf = "Kenward-Roger")
+
+m <- lmer(logosi ~ age + income_di + BAZ_who + sex + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + race + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + smokeexposure + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + health_concerns_y + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + vitamins + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + watertest_mpn_continuous + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + watertest_mpn_di + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + filterwater + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + tapwater_exposure + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + use_citywater + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + use_bottledwater + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + watersource_exclusive + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + water_access + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + water_access_di + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + water_safety + (1|household), data = data)
+m <- lmer(logosi ~ age + income_di + BAZ_who + water_safety_di + (1|household), data = data)
+
+```
+
+```{r OSI mixed effects models diagnostics}
+summary(m, ddf = "Kenward-Roger")
+r2(m)
+
+f2_results <- cohens_f_squared(m, alternative = "two.sided")
+print(f2_results, digits = 4)
+
+check_model(m, check = "vif") #multicollinearity
+check_model(m, check = "qq") #normality residuals
+check_model(m, check = "linearity") #linearity
+check_model(m, check = "outliers") #outliers
+check_model(m, check = "reqq") #normality random effects
+check_model(m, check = "homogeneity") #homoscedasticity
+
+icc(m)
+#water safety and water access models are singular - still keeping random effect due to structure of the data
+```
+
+```{r manuscript figures}
+
+confidence_violin_summary <- function(x) {
+  m <- mean(x)
+  ymin <- m-sd(x)
+  ymax <- m+sd(x)
+  return(c(y=m, ymin=ymin, ymax=ymax))
+}
+
+#Figure 2 - water testing results
+ggplot(data = watertest, aes(x = community, fill = who_risk_category))+
+  geom_bar(position = "fill")+
+  scale_fill_manual(values = c("#8AADD5", "#4E78A5", "#274669", "#7E3D42", "#C64A3E"))+
+  scale_y_continuous(labels = scales::percent_format())+
+  labs(y = "Proportion of Community", fill = "WHO Health \nRisk Category", x = "Community")+
+  theme_cowplot()
+#export plot using ggsave
+
+#Figure 3 - dichotomous water sources
+watergraphs1 <- data %>%
+  filter(!is.na(use_bottledwater) & !is.na(age) & !is.na(BAZ_who) & !is.na(income_di))
+
+m_cov <- lm(logohdg ~ age + BAZ_who + income_di, data = watergraphs1)
+watergraphs1$adjustedohdg <- residuals(m_cov) + mean(watergraphs1$logohdg, na.rm = TRUE)
+
+p1 <- ggplot(data = watergraphs1, aes(x = use_bottledwater, y = adjustedohdg, fill = use_bottledwater))+
+  geom_violin(alpha = 0.5)+
+   geom_dotplot(binaxis = "y",
+               stackdir = "center",
+               dotsize = 1,
+               color = 1,
+               position = "dodge")+
+  scale_fill_manual(values = c("#8AADD5", "#C64A3E"))+
+  stat_summary(fun.data=confidence_violin_summary, color = "#1d192d")+
+  labs(x = "",
+       y = "ln 8-OHdG (ng/mg Cr)")+
+  theme_cowplot()+
+  theme(legend.position = "none")
+
+m_cov <- lm(logohdg ~ age + BAZ_who + income_di, data = watergraphs1)
+watergraphs1$adjustedohdg <- residuals(m_cov) + mean(watergraphs1$logohdg, na.rm = TRUE)
+
+p2 <- ggplot(data = watergraphs1, aes(x = use_citywater, y = adjustedohdg, fill = use_citywater))+
+  geom_violin(alpha = 0.5)+
+   geom_dotplot(binaxis = "y",
+               stackdir = "center",
+               dotsize = 1,
+               color = 1,
+               position = "dodge")+
+  scale_fill_manual(values = c("#8AADD5", "#C64A3E"))+
+  stat_summary(fun.data=confidence_violin_summary, color = "#1d192d")+
+  labs(x = "",
+       y = "ln 8-OHdG (ng/mg Cr)")+
+  theme_cowplot()+
+  theme(legend.position = "none")
+
+(p1+p2) + plot_annotation(tag_levels = "A")
+#export plot using ggsave
+
+#Figure 4 - 3 levels
+m_cov <- lm(logohdg ~ age + BAZ_who + income_di, data = watergraphs1)
+watergraphs1$adjustedohdg <- residuals(m_cov) + mean(watergraphs1$logohdg, na.rm = TRUE)
+p3 <- ggplot(data = watergraphs1, aes(x = watersource_exclusive, y = adjustedohdg, fill = watersource_exclusive))+
+  geom_violin(alpha = 0.5)+
+   geom_dotplot(binaxis = "y",
+               stackdir = "center",
+               dotsize = 1,
+               color = 1,
+               position = "dodge")+
+   scale_fill_manual(values = c("#8AADD5", "#273a5f", "#C64A3E"))+
+  stat_summary(fun.data=confidence_violin_summary, color = "#1d192d")+
+  labs(x = "",
+       y = "ln 8-OHdG (ng/mg Cr)")+
+  theme_cowplot()+
+  theme(legend.position = "none")
+
+m_cov <- lm(logohdg ~ age + BAZ_who + income_di, data = watergraphs1)
+watergraphs1$adjustedohdg <- residuals(m_cov) + mean(watergraphs1$logohdg, na.rm = TRUE)
+
+
+p4 <- ggplot(data = watergraphs1, aes(x = tapwater_exposure, y = adjustedohdg, fill = tapwater_exposure))+
+  geom_violin(alpha = 0.5)+
+   geom_dotplot(binaxis = "y",
+               stackdir = "center",
+               dotsize = 1,
+               color = 1,
+               position = "dodge")+
+   scale_fill_manual(values = c("#8AADD5", "#273a5f", "#C64A3E"))+
+  stat_summary(fun.data=confidence_violin_summary, color = "#1d192d")+
+  labs(x = "",
+       y = "ln 8-OHdG (ng/mg Cr)")+
+  theme_cowplot()+
+  theme(legend.position = "none")
+
+(p3/p4) + plot_annotation(tag_levels = "A")
+#export plot using ggsave
+
+```
+
